@@ -421,7 +421,10 @@ namespace sw
 			#if defined(_WIN32)
 				return (T*)VirtualAlloc(NULL, sizeof(T) * n, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
 			#else
-				return (T*)mmap(nullptr, sizeof(T) * n, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+				/* B8000: 3.4 内核上 mprotect(PROT_READ|PROT_EXEC) 后 JIT 取指 SIGSEGV；
+			   直接在 mmap 时给可执行权限，跳过后续 mprotect。
+			   &buffer[0] 未必页对齐，mprotect 会 EINVAL 且返回值被忽略。 */
+			return (T*)mmap(nullptr, sizeof(T) * n, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
 			#endif
 		}
 
@@ -498,7 +501,9 @@ namespace sw
 					VirtualProtect(&buffer[0], buffer.size(), PAGE_EXECUTE_READ, &oldProtection);
 					FlushInstructionCache(GetCurrentProcess(), NULL, 0);
 				#else
-					mprotect(&buffer[0], buffer.size(), PROT_READ | PROT_EXEC);
+					/* B8000: mmap 已 RWX，不再 mprotect（原实现返回值未检查，且 &buffer[0]
+				   非页对齐时会失败，导致取指崩溃） */
+				// mprotect(&buffer[0], buffer.size(), PROT_READ | PROT_EXEC);
 					__builtin___clear_cache((char*)entry, (char*)entry + codeSize);
 				#endif
 			}

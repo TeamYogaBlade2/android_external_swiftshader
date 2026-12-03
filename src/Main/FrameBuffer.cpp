@@ -25,6 +25,7 @@
 
 #ifdef __ANDROID__
 #include <cutils/properties.h>
+#include <cutils/log.h>   /* B8000: bring-up instrumentation */
 #endif
 
 #define ASYNCHRONOUS_BLIT 0   // FIXME: Currently leads to rare race conditions
@@ -130,7 +131,7 @@ namespace sw
 		cursor.positionY = y;
 	}
 
-	void FrameBuffer::copy(void *source, Format format, size_t stride)
+	void FrameBuffer::copy(void *source, Format format, size_t sourceStride)
 	{
 		if(!source)
 		{
@@ -150,13 +151,33 @@ namespace sw
 		}
 		else
 		{
-			target = (byte*)source + (height - 1) * stride;
+			target = (byte*)source + (height - 1) * sourceStride;
 		}
 
 		cursor.x = cursor.positionX - cursor.hotspotX;
 		cursor.y = cursor.positionY - cursor.hotspotY;
 
-		if(ASYNCHRONOUS_BLIT)
+		ALOGE("B8000 copy: src=%p target=%p locked=%p %dx%d fmt=%d/%d sStride=%d dStride=%d cursor=%dx%d",
+		      source, target, locked, width, height, (int)sourceFormat, (int)destFormat,
+		      (int)sourceStride, stride, cursor.width, cursor.height);
+
+		/* B8000: 同格式 32 位整帧 blit 直接 memcpy，绕开 Subzero JIT。
+		 * 3.4 内核上首帧后 JIT blit 会在未映射地址 SIGSEGV（fault addr 0xb5a00000）。 */
+		if((sourceFormat == destFormat) && (Surface::bytes(destFormat) == 4) && (cursor.width == 0))
+		{
+			byte *d = (byte*)locked;
+			const byte *s = (const byte*)target;
+			const int dstPitch = stride;
+			const int rowBytes = width * 4;
+
+			for(int y = 0; y < height; y++)
+			{
+				memcpy(d + y * dstPitch, s - y * sourceStride, rowBytes);
+			}
+
+			ALOGE("B8000 copy: memcpy path done (%d rows x %d bytes)", height, rowBytes);
+		}
+		else if(ASYNCHRONOUS_BLIT)
 		{
 			blitEvent.signal();
 			syncEvent.wait();
@@ -187,11 +208,16 @@ namespace sw
 			blitState = update;
 			delete blitRoutine;
 
+			ALOGE("B8000 copyLocked: building routine w=%d h=%d dStride=%d", width, height, stride);
 			blitRoutine = copyRoutine(blitState);
+			ALOGE("B8000 copyLocked: routine=%p", blitRoutine);
 			blitFunction = (void(*)(void*, void*, Cursor*))blitRoutine->getEntry();
+			ALOGE("B8000 copyLocked: entry=%p", (void*)blitFunction);
 		}
 
+		ALOGE("B8000 copyLocked: call blitFunction=%p dst=%p src=%p", (void*)blitFunction, locked, target);
 		blitFunction(locked, target, &cursor);
+		ALOGE("B8000 copyLocked: blit returned");
 	}
 
 	Routine *FrameBuffer::copyRoutine(const BlitState &state)

@@ -72,7 +72,9 @@ namespace sw
 				unlock();
 			}
 
+			ALOGE("B8000 blit: queueBuffer hnd=%p", buffer->handle);
 			queueBuffer(nativeWindow, buffer, -1);
+			ALOGE("B8000 blit: queueBuffer returned");
 		}
 	}
 
@@ -119,6 +121,12 @@ namespace sw
 		}
 
 		stride = buffer->stride * Surface::bytes(destFormat);
+		/* B8000: 记录实际拿到的 buffer 几何/格式，用于排查 SF 在
+		 * 0xb5a00000 附近的 SIGSEGV（framebuffer mmap 尾页越界写）。 */
+		ALOGE("B8000 lock: win=%dx%d buf=%dx%d fmt=0x%x stride=%d destFormat=%d bytes=%d calcStride=%d locked=%p",
+		      width, height, buffer->width, buffer->height, buffer->format,
+		      buffer->stride, (int)destFormat, (int)Surface::bytes(destFormat),
+		      stride, locked);
 		return locked;
 	}
 
